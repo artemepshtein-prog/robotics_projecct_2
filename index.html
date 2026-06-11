@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Crab Game - Skin Shop</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #333; font-family: Arial, sans-serif; }
+        canvas { 
+            display: block; 
+            margin: 20px auto; 
+            border: 5px solid #555; 
+            background-image: url("sky.gif"); 
+            background-size: cover;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="900" height="800"></canvas>
+
+    <script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// --- טעינת תמונות ---
+const sandImg = new Image(); sandImg.src = "sand.gif";
+const crabIdle = new Image(); crabIdle.src = "crab_1.gif";
+const crabRun = new Image(); crabRun.src = "crab_2.gif";
+const bananaImg = new Image(); bananaImg.src = "banana.gif";
+const eagleIdle = new Image(); eagleIdle.src = "eagele_1.png";
+const eagleAttack = new Image(); eagleAttack.src = "eagele_2.png";
+const coconutIdle = new Image(); coconutIdle.src = "coconut_crab_1.png";
+const coconutRun = new Image(); coconutRun.src = "coconut_crab_2.png";
+const fiddlerIdle = new Image(); fiddlerIdle.src = "fiddler_crab_1.png";
+const fiddlerRun = new Image(); fiddlerRun.src = "fiddler_crab_2.png";
+const mantisImg = new Image(); mantisImg.src = "mantis_shrimp.png";
+
+// --- משתני מערכת ---
+let skins = {
+    default: { idle: crabIdle, run: crabRun, cost: 0, unlocked: true, speedMult: 1, size: 50 },
+    coconut: { idle: coconutIdle, run: coconutRun, cost: 5, unlocked: false, speedMult: 1, size: 50 },
+    fiddler: { idle: fiddlerIdle, run: fiddlerRun, cost: 5, unlocked: false, speedMult: 1, size: 50 },
+    mantis: { idle: mantisImg, run: mantisImg, cost: 0, unlocked: false, speedMult: 2, size: 100 }
+};
+
+// =======================================================
+// ⭐ המקום לשנות את ה-Y של ה-GIANT MANTIS ⭐
+let mantisY = 660; 
+
+// ⭐ המקום לשנות את גובה הבננה כשהמנטיס מחזיק אותה ⭐
+// ככל שהמספר גדול יותר, הבננה תרד נמוך יותר על הגוף שלו.
+let mantisBananaOffsetY = 80; 
+// =======================================================
+
+let currentSkin = "default";
+let shopOpen = false;
+let collectedBananas = 0;
+let hasBanana = false;
+let gameOver = false;
+let gameLoopRunning = false; 
+let particles = [];
+let keys = {};
+
+let lastAttackTime = 0;
+const attackCooldown = 10000; 
+
+let crab, banana, eagle;
+
+function resetGame() {
+    gameOver = false;
+    hasBanana = false;
+    lastAttackTime = Date.now();
+    
+    let startingY = 715; 
+    if (currentSkin === "mantis") {
+        startingY = mantisY; 
+    } else {
+        let skinData = skins[currentSkin];
+        let size = skinData ? skinData.size : 50;
+        startingY = 715 - (size - 50);
+    }
+
+    crab = {
+        x: 250, 
+        y: startingY, 
+        baseSpeed: 4, 
+        velocityY: 0, 
+        gravity: 0.5, 
+        jumpPower: -12,
+        groundY: 715, 
+        isJumping: false
+    };
+
+    banana = { x: 600, y: 715, width: 40, height: 40, active: true };
+    
+    eagle = { 
+        x: 800, 
+        y: 120, 
+        width: 100, 
+        height: 100, 
+        speed: 6, 
+        active: true, 
+        attacking: false,
+        phase: "idle", 
+        targetX: 0     
+    };
+    particles = [];
+
+    if (!gameLoopRunning) {
+        gameLoopRunning = true;
+        gameLoop();
+    }
+}
+
+window.addEventListener("keydown", (e) => { 
+    keys[e.code] = true; 
+    if (gameOver && e.code === "KeyR") resetGame();
+});
+window.addEventListener("keyup", (e) => { keys[e.code] = false; });
+
+canvas.addEventListener("mousedown", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+
+    if (mouseX > 10 && mouseX < 110 && mouseY > 130 && mouseY < 170) {
+        shopOpen = !shopOpen;
+    }
+
+    if (shopOpen) {
+        checkSkinClick(mouseX, mouseY, "coconut", 210);
+        checkSkinClick(mouseX, mouseY, "fiddler", 240);
+        checkSkinClick(mouseX, mouseY, "mantis", 270);
+    }
+});
+
+function checkSkinClick(mx, my, skinKey, yPos) {
+    if (mx > 20 && mx < 250 && my > yPos - 15 && my < yPos + 5) {
+        let s = skins[skinKey];
+        if (!s.unlocked) {
+            if (collectedBananas >= s.cost) {
+                collectedBananas -= s.cost;
+                s.unlocked = true;
+                currentSkin = skinKey;
+                applySkinChange(); 
+            }
+        } else {
+            currentSkin = skinKey;
+            applySkinChange(); 
+        }
+    }
+}
+
+function applySkinChange() {
+    if (currentSkin === "mantis") {
+        crab.y = mantisY; 
+    } else {
+        let skinData = skins[currentSkin];
+        crab.y = crab.groundY - (skinData.size - 50);
+    }
+}
+
+function update() {
+    if (gameOver) return;
+
+    let skinData = skins[currentSkin];
+    let currentSpeed = crab.baseSpeed * skinData.speedMult;
+    let size = skinData.size;
+
+    if (keys["KeyA"] && crab.x > 0) crab.x -= currentSpeed;
+    if (keys["KeyD"] && crab.x < canvas.width - size) crab.x += currentSpeed;
+
+    if (keys["Space"] && !crab.isJumping) {
+        crab.velocityY = crab.jumpPower;
+        crab.isJumping = true;
+    }
+    
+    crab.velocityY += crab.gravity;
+    crab.y += crab.velocityY;
+
+    let adjustedGround = crab.groundY - (size - 50);
+    if (currentSkin === "mantis") {
+        adjustedGround = mantisY; 
+    }
+
+    if (crab.y >= adjustedGround) { 
+        crab.y = adjustedGround; 
+        crab.velocityY = 0; 
+        crab.isJumping = false; 
+    }
+
+    // איסוף בננה
+    if (banana.active && !hasBanana) {
+        if (crab.x < banana.x + banana.width && crab.x + size > banana.x &&
+            crab.y < banana.y + banana.height && crab.y + size > banana.y) {
+            hasBanana = true; banana.active = false;
+        }
+    }
+
+    // מסירה בבית
+    if (hasBanana && crab.x >= 20 && crab.x <= 80) {
+        collectedBananas++;
+        hasBanana = false;
+        setTimeout(() => {
+            banana.x = 200 + Math.random() * (canvas.width - 250);
+            banana.active = true;
+        }, 800);
+    }
+
+    // --- ה-AI של הנשר ---
+    let currentTime = Date.now();
+    
+    if (eagle.active && eagle.attacking) {
+        
+        if (eagle.phase === "targeting") {
+            if (Math.abs(eagle.x - crab.x) > 10) {
+                if (eagle.x < crab.x) eagle.x += eagle.speed;
+                if (eagle.x > crab.x) eagle.x -= eagle.speed;
+            } else {
+                eagle.targetX = crab.x;
+                eagle.phase = "diving";
+            }
+        }
+        
+        else if (eagle.phase === "diving") {
+            if (eagle.x < eagle.targetX) eagle.x += eagle.speed;
+            if (eagle.x > eagle.targetX) eagle.x -= eagle.speed;
+            eagle.y += eagle.speed; 
+
+            if (eagle.y >= adjustedGround) {
+                eagle.attacking = false;
+                eagle.phase = "idle";
+                eagle.x = 800; 
+                eagle.y = 120; 
+                lastAttackTime = Date.now();
+            }
+        }
+
+        // בדיקת פגיעה
+        if (crab.x < eagle.x + eagle.width && crab.x + size > eagle.x &&
+            crab.y < eagle.y + eagle.height && crab.y + size > eagle.y) {
+            
+            if (currentSkin === "coconut") {
+                skins.coconut.unlocked = false; 
+                currentSkin = "default";        
+                applySkinChange(); 
+                
+                eagle.attacking = false;
+                eagle.phase = "idle";
+                eagle.x = 800;
+                eagle.y = 120;
+                lastAttackTime = Date.now();
+            } else {
+                gameOver = true;
+            }
+        }
+    } 
+    else if (currentTime - lastAttackTime > attackCooldown && Math.random() < 0.01) {
+        eagle.attacking = true;
+        eagle.phase = "targeting"; 
+    }
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (sandImg.complete) ctx.drawImage(sandImg, 0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = "rgba(0,255,255,0.4)"; ctx.fillRect(20, 715, 60, 50);
+
+    if (banana.active && bananaImg.complete) ctx.drawImage(bananaImg, banana.x, banana.y, banana.width, banana.height);
+    
+    let skinData = skins[currentSkin];
+    let size = skinData.size;
+    
+    // --- תיקון: ציור הבננה המוחזקת ---
+    if (hasBanana && bananaImg.complete) {
+        let bananaYPosition = crab.y - 30; // המיקום הרגיל של הבננה
+        
+        // אם השחקן הוא מנטיס, נוסיף לו את ה-Offset שקבעת
+        if (currentSkin === "mantis") {
+            bananaYPosition += mantisBananaOffsetY;
+        }
+        
+        ctx.drawImage(bananaImg, crab.x + (size/4), bananaYPosition, 30, 30);
+    }
+    
+    let eagleImg = eagle.attacking ? eagleAttack : eagleIdle;
+    if (eagle.active && eagleImg.complete) ctx.drawImage(eagleImg, eagle.x, eagle.y, eagle.width, eagle.height);
+
+    let moving = (keys["KeyA"] || keys["KeyD"]);
+    let currentImg = moving ? skinData.run : skinData.idle;
+    if (currentImg.complete) ctx.drawImage(currentImg, crab.x, crab.y, size, size);
+
+    // UI
+    ctx.fillStyle = "rgba(0,0,0,0.7)"; ctx.fillRect(10, 10, 250, 110);
+    ctx.fillStyle = "white"; ctx.font = "bold 18px Arial";
+    ctx.fillText("🍌 Bananas: " + collectedBananas, 20, 40);
+    
+    let timeSinceLast = Date.now() - lastAttackTime;
+    
+    let statusText = "Eagle resting...";
+    ctx.fillStyle = "green";
+    if (eagle.attacking) {
+        ctx.fillStyle = "red";
+        statusText = eagle.phase === "targeting" ? "⚠️ EAGLE LOCKING ON!" : "🦅 EAGLE DIVING!";
+    } else if (timeSinceLast > attackCooldown) {
+        ctx.fillStyle = "orange";
+        statusText = "EAGLE HUNTING...";
+    }
+    
+    ctx.fillText(statusText, 20, 70);
+
+    ctx.fillStyle = "#555"; ctx.fillRect(10, 130, 100, 40);
+    ctx.fillStyle = "white"; ctx.fillText(shopOpen ? "CLOSE" : "SHOP 📁", 25, 155);
+
+    if (shopOpen) {
+        ctx.fillStyle = "rgba(0,0,0,0.8)"; ctx.fillRect(10, 175, 270, 130);
+        drawSkinButton("Coconut Crab (5 🍌)", "coconut", 210);
+        drawSkinButton("Fiddler Crab (5 🍌)", "fiddler", 240);
+        drawSkinButton("GIANT Mantis (10 🍌)", "mantis", 270);
+    }
+
+    if (gameOver) {
+        ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0,0, canvas.width, canvas.height);
+        ctx.fillStyle = "red"; ctx.font = "bold 70px Arial"; ctx.fillText("GAME OVER", 220, 400);
+        ctx.fillStyle = "white"; ctx.font = "20px Arial"; ctx.fillText("Press 'R' to Restart", 350, 450);
+    }
+}
+
+function drawSkinButton(label, skinKey, y) {
+    let s = skins[skinKey];
+    let color = s.unlocked ? (currentSkin === skinKey ? "#00FF00" : "#00CCFF") : "#FFD700";
+    let text = s.unlocked ? (currentSkin === skinKey ? "ACTIVE" : "SELECT " + skinKey.toUpperCase()) : label;
+    ctx.fillStyle = color;
+    ctx.font = "14px Arial";
+    ctx.fillText(text, 25, y);
+}
+
+function gameLoop() {
+    update();
+    draw();
+
+    if (!gameOver) {
+        requestAnimationFrame(gameLoop);
+    } else {
+        gameLoopRunning = false;
+    }
+}
+
+resetGame();
+    </script>
+</body>
+</html>
+
+
+660
